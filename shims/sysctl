@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# wg-quick sets net.ipv4.conf.all.src_valid_mark=1 when routing all traffic
+# through the tunnel, but /proc/sys is read-only in a container. Succeed if the
+# value is already set (with `sysctls` in the compose file), else fail as usual.
+
+if [[ $1 == -q && $2 == *=* && $# == 2 ]]; then
+	[[ $(/usr/sbin/sysctl -n "${2%%=*}" 2>/dev/null) == "${2#*=}" ]] && exit 0
+fi
+exec /usr/sbin/sysctl "$@"

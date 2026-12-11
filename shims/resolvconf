@@ -1,0 +1,8 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Stand-in for resolvconf, which wg-quick uses to apply the DNS server Teleport
+# provides. Docker manages /etc/resolv.conf in containers, and the container's
+# own lookups shouldn't depend on the tunnel, so accept and ignore DNS changes.
+
+[[ $1 == -a ]] && cat > /dev/null
+exit 0

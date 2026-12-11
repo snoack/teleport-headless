@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The stand-ins replace system tools the daemon calls, so a mistake in
+      # one shows up as a daemon that misbehaves, not as an error.
+      - run: shellcheck shims/*
+
+  build:
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      # Both architectures, because they install different things: on arm64,
+      # the image adds qemu and amd64's C library for the daemon.
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - name: The image must build
+        run: docker build --platform ${{ matrix.platform }} -t teleport-headless:test .
+      # Without a daemon, `teleport status` exits with 2. Anything else means
+      # the CLI itself is broken, e.g. a syntax error or a missing Python
+      # module.
+      - name: The CLI must start
+        run: |
+          status=0
+          docker run --rm --platform ${{ matrix.platform }} teleport-headless:test teleport status || status=$?
+          test "$status" -eq 2

@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Stand-in for systemd's loginctl. The WiFiman daemon only hands out its API
+# token to the user of the active session on seat0, which it looks up with:
+#
+#   loginctl show-seat seat0 --property=ActiveSession --value
+#   loginctl show-session <session> --property=User --value
+#
+# There are no login sessions in a container, so report an active root session.
+
+case "$*" in
+	*--property=ActiveSession*) echo c1 ;;
+	*--property=User*) echo 0 ;;
+esac

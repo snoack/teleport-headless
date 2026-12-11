@@ -1,0 +1,60 @@
+# A sample setup: the container gets its own address on the LAN, and the
+# router sends traffic for the remote site's networks (LAN_ROUTES) there.
+#
+# Adjust the `lan` network below to your LAN: the host's network interface,
+# the LAN's subnet and router, and a free address outside the router's DHCP
+# range for the container. For using the tunnel from the Docker host itself,
+# see the alternative at the end.
+
+services:
+  teleport:
+    build: .
+    image: ghcr.io/snoack/teleport-headless
+    environment:
+      # The remote site's IPv4 networks to route through the tunnel, separated
+      # by commas. Leave empty to route all traffic through the tunnel.
+      # Traffic to these networks never bypasses the tunnel, so the DNS server
+      # the container uses must not be in them, or it can't reconnect.
+      LAN_ROUTES: 192.168.1.0/24
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: 1
+      # Only needed without LAN_ROUTES, when all traffic uses the tunnel.
+      net.ipv4.conf.all.src_valid_mark: 1
+    volumes:
+      - ./data:/data
+    networks:
+      lan:
+        ipv4_address: 192.168.50.5
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+networks:
+  lan:
+    # macvlan gives the container its own MAC address, which routing for other
+    # devices needs (ipvlan hands packets for other addresses to the host).
+    # It needs a wired interface: Wi-Fi doesn't accept a second MAC address.
+    # The host itself can't reach the container this way.
+    driver: macvlan
+    driver_opts:
+      parent: eth0
+    ipam:
+      config:
+        - subnet: 192.168.50.0/24
+          gateway: 192.168.50.1
+
+  # Alternatively, to use the tunnel from the Docker host itself, or from
+  # other containers (with `network_mode: service:teleport`), use a bridge
+  # network, and give the container an address on it (e.g. 172.31.251.2).
+  # Keep its subnet small: the daemon probes every address of its networks.
+  #
+  # lan:
+  #   ipam:
+  #     config:
+  #       - subnet: 172.31.251.0/28
+  #
+  # On the host, route the site's networks through the container, e.g.
+  # `ip route add 192.168.1.0/24 via 172.31.251.2 metric 1000` (the
+  # metric is optional; it lets a direct route win while on site),
+  # and send lookups for the site's host names to the site's DNS server.
