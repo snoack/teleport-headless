@@ -1,5 +1,5 @@
 # A sample setup: the container gets its own address on the LAN, and the
-# router sends traffic for the remote site's networks (LAN_ROUTES) there.
+# router sends traffic for the remote site's networks there.
 #
 # Adjust the `lan` network below to your LAN: the host's network interface,
 # the LAN's subnet and router, and a free address outside the router's DHCP
@@ -10,17 +10,11 @@ services:
   teleport:
     build: .
     image: ghcr.io/snoack/teleport-headless
-    environment:
-      # The remote site's IPv4 networks to route through the tunnel, separated
-      # by commas. Leave empty to route all traffic through the tunnel.
-      # Traffic to these networks never bypasses the tunnel, so the DNS server
-      # the container uses must not be in them, or it can't reconnect.
-      LAN_ROUTES: 192.168.1.0/24
     cap_add:
       - NET_ADMIN
     sysctls:
       net.ipv4.ip_forward: 1
-      # Only needed without LAN_ROUTES, when all traffic uses the tunnel.
+      # Not needed with LAN_ROUTES (see the alternative at the end).
       net.ipv4.conf.all.src_valid_mark: 1
     volumes:
       - ./data:/data
@@ -53,6 +47,15 @@ networks:
   #   ipam:
   #     config:
   #       - subnet: 172.31.251.0/28
+  #
+  # Also set LAN_ROUTES on the service to the site's networks (separated by
+  # commas). Otherwise, the tunnel also takes replies to devices other than
+  # the host, and all internet traffic of containers sharing the network
+  # (which still bypasses the tunnel while it's down). The DNS server the
+  # container uses must not be in these networks, or it can't reconnect.
+  #
+  # environment:
+  #   LAN_ROUTES: 192.168.1.0/24
   #
   # On the host, route the site's networks through the container, e.g.
   # `ip route add 192.168.1.0/24 via 172.31.251.2 metric 1000` (the

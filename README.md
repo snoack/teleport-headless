@@ -13,7 +13,7 @@ own, and without sending the rest of their traffic through the site.
 
 ## Setup
 
-1. Adapt [`compose.yaml`](compose.yaml) to your network, set `LAN_ROUTES` to the remote site's networks, and start it.
+1. Adapt [`compose.yaml`](compose.yaml) to your network, and start it.
 2. In UniFi Network, create a Teleport invite link, and pair the container with it:
    ```
    docker compose exec teleport teleport pair https://teleport.ui.link/...

@@ -258,20 +258,24 @@ def add_iptables_rule(table, chain, *rule):
 
 
 def setup_firewall(routes):
-    # Only ever send traffic for the site's networks through the tunnel. If
-    # the site were also reachable another way (e.g. through another VPN on
-    # the host), connection setup could choose that path, and the tunnel's
-    # routes would then send the tunnel's own packets into itself. This also
-    # keeps that traffic from going to the internet while the tunnel is down.
+    # Only ever send this container's own traffic for LAN_ROUTES through the
+    # tunnel. If the site were also reachable another way (e.g. through
+    # another VPN on the host), connection setup could choose that path, and
+    # the tunnel's routes would then send the tunnel's own packets into itself.
     for route in routes:
-        for chain in ('OUTPUT', 'FORWARD'):
-            add_iptables_rule('filter', chain, '-d', route, '!', '-o', f'{INTERFACE_PREFIX}+',
-                              '-j', 'REJECT', '--reject-with', 'icmp-net-unreachable')
+        add_iptables_rule('filter', 'OUTPUT', '-d', route, '!', '-o', f'{INTERFACE_PREFIX}+',
+                          '-j', 'REJECT', '--reject-with', 'icmp-net-unreachable')
 
 
 def setup_forwarding():
     """Let other devices use the tunnel, with this container as their gateway."""
     rules = [
+        # While the tunnel is down, other devices' traffic would go back to
+        # the router, which sends it here again. Only replies to them may
+        # leave any other way than through the tunnel.
+        ('filter', 'FORWARD', '-m', 'conntrack', '--ctdir', 'REPLY', '-j', 'ACCEPT'),
+        ('filter', 'FORWARD', '!', '-o', f'{INTERFACE_PREFIX}+',
+         '-j', 'REJECT', '--reject-with', 'icmp-net-unreachable'),
         # The site only accepts the tunnel's own address, so other devices'
         # traffic has to look like it comes from this container.
         ('nat', 'POSTROUTING', '-o', f'{INTERFACE_PREFIX}+', '-j', 'MASQUERADE'),
@@ -547,7 +551,7 @@ def cmd_status(args):
             addresses = [f'{a["local"]}/{a["prefixlen"]}' for a in link['addr_info'] if a['family'] == 'inet']
             print(f'Interface: {name}, {" ".join(addresses)}, MTU {link["mtu"]}')
             routes = [route['dst'] for route in ip_json('-4', 'route', 'show', 'dev', name)]
-            print(f'Routes:    {", ".join(routes) or "none"}')
+            print(f'Routes:    {", ".join(routes) or "all traffic"}')
     return 0 if connected else 1
 
 
