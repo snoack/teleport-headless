@@ -476,6 +476,9 @@ def cmd_pair(args):
 
 async def pair(secret):
     async with Daemon() as daemon:
+        # On the first start, WiFiman Desktop is downloaded first.
+        print('Waiting for the daemon...', flush=True)
+        await daemon.wait_until_ready()
         old = [c['invitationSecret'] for c in await daemon.consoles() if c['invitationSecret'] != secret]
         if old:
             try:
