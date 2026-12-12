@@ -286,6 +286,11 @@ def setup_forwarding():
     ]
     for rule in rules:
         add_iptables_rule(*rule)
+    # Forget connections from before these rules. They'd never be masqueraded,
+    # so they wouldn't work through the tunnel for as long as they're in use.
+    result = subprocess.run(['conntrack', '-F'], capture_output=True, text=True)
+    if result.returncode != 0:
+        log(f'Forgetting earlier connections failed: {result.stderr.strip()}')
     if read_file('/proc/sys/net/ipv4/ip_forward') != '1':
         log('IP forwarding is off, so only this container can use the tunnel '
             '(set the net.ipv4.ip_forward=1 sysctl to route for other devices)')

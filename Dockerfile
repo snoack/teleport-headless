@@ -17,8 +17,8 @@ RUN if [ "$TARGETARCH" != amd64 ]; then \
     fi \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates iproute2 iptables patch procps python3 python3-aiohttp python3-watchfiles tini \
-      wireguard-tools $emulation \
+      ca-certificates conntrack iproute2 iptables patch procps python3 python3-aiohttp python3-watchfiles \
+      tini wireguard-tools $emulation \
  && rm -rf /var/lib/apt/lists/*
 
 # The wg-quick patches (MTU and LAN-only routing), pinned to a commit.
