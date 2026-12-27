@@ -1,0 +1,73 @@
+name: wifiman-update
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 15 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wifiman-update
+
+jobs:
+  # GitHub disables a public repository's scheduled workflows after 60 days
+  # without activity. Re-enabling the workflow from its own scheduled run keeps
+  # it alive.
+  keepalive:
+    if: github.repository == 'snoack/teleport-headless' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/wifiman-update.yml/enable"
+
+  check:
+    if: github.repository == 'snoack/teleport-headless'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # The API behind community.ui.com, which isn't documented. If it stops
+      # returning releases, this fails rather than finding no update.
+      - name: Open an issue for a new WiFiman Desktop version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned=$(sed -n 's/^ENV WIFIMAN_VERSION=//p' Dockerfile)
+          query='{releases(limit: 50, searchTerm: "WiFiman Desktop", sortBy: LATEST) {items {id slug title version stage}}}'
+          read -r latest url < <(
+            jq -n --arg query "$query" '{$query}' |
+              curl -fsS --retry 3 -H 'Content-Type: application/json' --data @- https://community.svc.ui.com/ |
+              jq -r '.data.releases.items[]
+                     | select(.title == "WiFiman Desktop" and .stage == "GA" and (.version | test("^[0-9]+([.][0-9]+)+$")))
+                     | "\(.version) https://community.ui.com/releases/\(.slug)/\(.id)"' |
+              sort -V | tail -n 1
+          ) || { echo '::error::No WiFiman Desktop releases found'; exit 1; }
+          echo "Pinned: $pinned, latest: $latest"
+          if [ "$(printf '%s\n' "$pinned" "$latest" | sort -V | tail -n 1)" = "$pinned" ]; then
+            exit 0
+          fi
+
+          # Including closed ones, so that closing an issue skips that version.
+          title="WiFiman Desktop $latest is available"
+          issues=$(gh issue list --app github-actions --state all --limit 100 --json number,title,state)
+          if jq -e --arg title "$title" 'any(.title == $title)' <<< "$issues" > /dev/null; then
+            exit 0
+          fi
+          new=$(gh issue create --title "$title" --body "[Release notes]($url). The image currently uses $pinned.")
+          echo "Opened $new"
+
+          # Only keep the issue for the latest version open.
+          jq -r '.[] | select(.state == "OPEN" and (.title | test("^WiFiman Desktop [0-9.]+ is available$"))) | .number' <<< "$issues" |
+            while read -r number; do
+              gh issue close "$number" --reason 'not planned' --comment "Superseded by $new"
+            done
