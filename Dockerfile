@@ -27,7 +27,7 @@ ADD https://github.com/snoack/teleport-mtu-fix.git#cb4f441ed945e3f1a1648b176173c
 
 # The WiFiman Desktop version to download from Ubiquiti on first start. Here,
 # after the package installation, so that changing it doesn't redo that.
-ENV WIFIMAN_VERSION=1.3.0
+ENV WIFIMAN_VERSION=1.3.3
 
 COPY LICENSE /usr/share/teleport-headless/
 COPY teleport.py /usr/local/bin/teleport
