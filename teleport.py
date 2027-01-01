@@ -27,8 +27,7 @@ import aiohttp
 import watchfiles
 
 DATA_DIR = '/data'
-PACKAGE_DIR = f'{DATA_DIR}/package'           # pristine files from Ubiquiti's .deb
-PACKAGE_VERSION = f'{DATA_DIR}/package.version'
+PACKAGE_VERSION = f'{DATA_DIR}/package.version'  # what's installed in DAEMON_DIR
 DOWNLOAD_DIR = f'{DATA_DIR}/.download'
 DAEMON_DIR = f'{DATA_DIR}/wifiman-desktop'    # what /usr/lib/wifiman-desktop points to
 STATE_FILE = f'{DAEMON_DIR}/service.json'      # the daemon's state, including the pairing
@@ -168,51 +167,50 @@ class Daemon:
 
 # Preparing the container
 
-def install_package(version):
-    """Download and extract WiFiman Desktop, unless this version already is."""
-    if read_file(PACKAGE_VERSION) == version:
+def install_package(version, patches_commit):
+    """Install WiFiman Desktop's daemon, unless this version, with these patches, already is."""
+    installed = f'{version} {patches_commit}'
+    if read_file(PACKAGE_VERSION) == installed:
         return
     url = f'https://desktop.wifiman.com/wifiman-desktop-{version}-amd64.deb'
     log(f'Downloading WiFiman Desktop {version} from {url}')
-    # Whatever an interrupted download left behind.
+    # Whatever an interrupted installation left behind.
     shutil.rmtree(DOWNLOAD_DIR, ignore_errors=True)
     os.makedirs(DOWNLOAD_DIR)
     deb = f'{DOWNLOAD_DIR}/wifiman-desktop.deb'
     with urllib.request.urlopen(url, timeout=60) as response, open(deb, 'wb') as f:
         shutil.copyfileobj(response, f)
     subprocess.run(['dpkg-deb', '-x', deb, f'{DOWNLOAD_DIR}/root'], check=True)
-    # Only swap the new version in once it's complete, so that a failed
-    # download is simply retried on the next start.
-    shutil.rmtree(PACKAGE_DIR, ignore_errors=True)
-    os.rename(f'{DOWNLOAD_DIR}/root/usr/lib/wifiman-desktop', PACKAGE_DIR)
-    with open(PACKAGE_VERSION, 'w') as f:
-        f.write(version + '\n')
-    shutil.rmtree(DOWNLOAD_DIR)
-    log(f'Installed WiFiman Desktop {version}')
-
-
-def prepare_daemon_dir():
-    """Copy the package's files next to the daemon's state, and patch wg-quick."""
-    os.makedirs(DAEMON_DIR, exist_ok=True)
-    for name in os.listdir(PACKAGE_DIR):
-        target = f'{DAEMON_DIR}/{name}'
-        if os.path.lexists(target):
-            os.remove(target)
-        if name == 'wg':
-            # Under emulation, qemu can't do the kernel calls wg needs, so use
-            # the image's native one.
-            os.symlink('/usr/bin/wg', target)
-        elif name != 'wireguard-go':
-            # (wg-quick only uses wireguard-go without the WireGuard kernel
-            # module, which the host must have.)
-            shutil.copy2(f'{PACKAGE_DIR}/{name}', target)
+    package_dir = f'{DOWNLOAD_DIR}/root/usr/lib/wifiman-desktop'
+    # wg-quick only uses wireguard-go without the WireGuard kernel module, which
+    # the host must have.
+    os.remove(f'{package_dir}/wireguard-go')
+    # Under emulation, qemu can't do the kernel calls wg needs, so use the
+    # image's native one.
+    os.remove(f'{package_dir}/wg')
+    os.symlink('/usr/bin/wg', f'{package_dir}/wg')
     for patch in sorted(os.listdir(PATCH_DIR)):
         if patch.endswith('.patch'):
             result = subprocess.run(
-                ['patch', '--batch', '--no-backup-if-mismatch', '-p1', '-d', DAEMON_DIR, '-i', f'{PATCH_DIR}/{patch}'],
+                ['patch', '--batch', '--no-backup-if-mismatch', '-p1', '-d', package_dir, '-i', f'{PATCH_DIR}/{patch}'],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if result.returncode != 0:
                 raise Error(f'{patch} does not apply to this version of wg-quick:\n{result.stdout}')
+    # The daemon keeps its state next to its binaries, so move the files there
+    # one by one. Without the version file, an interrupted installation is
+    # redone on the next start, so only write it once everything is on disk.
+    if os.path.exists(PACKAGE_VERSION):
+        os.remove(PACKAGE_VERSION)
+    os.makedirs(DAEMON_DIR, exist_ok=True)
+    for name in os.listdir(package_dir):
+        os.replace(f'{package_dir}/{name}', f'{DAEMON_DIR}/{name}')
+    shutil.rmtree(DOWNLOAD_DIR)
+    # Where earlier versions of this image kept the unpatched files.
+    shutil.rmtree(f'{DATA_DIR}/package', ignore_errors=True)
+    os.sync()
+    with open(PACKAGE_VERSION, 'w') as f:
+        f.write(installed + '\n')
+    log(f'Installed WiFiman Desktop {version}')
 
 
 def ensure_machine_id():
@@ -444,9 +442,9 @@ class Tunnel:
 # Commands
 
 def cmd_run(args):
-    install_package(os.environ['WIFIMAN_VERSION'])
-    prepare_daemon_dir()
+    # First, so that installing also flushes it to disk, before anything is paired.
     ensure_machine_id()
+    install_package(os.environ['WIFIMAN_VERSION'], os.environ['TELEPORT_MTU_FIX_COMMIT'])
     redirect_state()
     routes = write_lan_routes()
     remove_stale_interfaces()

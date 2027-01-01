@@ -21,8 +21,10 @@ RUN if [ "$TARGETARCH" != amd64 ]; then \
       tini wireguard-tools $emulation \
  && rm -rf /var/lib/apt/lists/*
 
-# The wg-quick patches (MTU and LAN-only routing), pinned to a commit.
-ADD https://github.com/snoack/teleport-mtu-fix.git#cb4f441ed945e3f1a1648b176173c2824cf36702 \
+# The wg-quick patches (MTU and LAN-only routing), pinned to a commit. Changing
+# it makes existing volumes download and patch WiFiman Desktop again.
+ENV TELEPORT_MTU_FIX_COMMIT=cb4f441ed945e3f1a1648b176173c2824cf36702
+ADD https://github.com/snoack/teleport-mtu-fix.git#${TELEPORT_MTU_FIX_COMMIT} \
     /usr/share/teleport-headless/teleport-mtu-fix
 
 # The WiFiman Desktop version to download from Ubiquiti on first start. Here,
