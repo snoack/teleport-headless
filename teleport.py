@@ -31,6 +31,8 @@ PACKAGE_DIR = f'{DATA_DIR}/package'           # pristine files from Ubiquiti's .
 PACKAGE_VERSION = f'{DATA_DIR}/package.version'
 DOWNLOAD_DIR = f'{DATA_DIR}/.download'
 DAEMON_DIR = f'{DATA_DIR}/wifiman-desktop'    # what /usr/lib/wifiman-desktop points to
+STATE_FILE = f'{DAEMON_DIR}/service.json'      # the daemon's state, including the pairing
+LIVE_STATE_FILE = '/dev/shm/wifiman-desktop/service.json'  # where the daemon writes it, in memory
 MACHINE_ID = f'{DATA_DIR}/machine-id'
 SHARE_DIR = '/usr/share/teleport-headless'
 PATCH_DIR = f'{SHARE_DIR}/teleport-mtu-fix/patches'
@@ -221,6 +223,50 @@ def ensure_machine_id():
             f.write(uuid.uuid4().hex + '\n')
 
 
+def read_state(path):
+    """Read a state file of the daemon; return {} if it's missing or broken."""
+    try:
+        state = json.loads(read_file(path))
+    except (TypeError, ValueError):  # missing or broken
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_state(state):
+    """Replace the saved state, such that a power cut leaves either the old or the new one."""
+    temporary = f'{STATE_FILE}.new'
+    with open(temporary, 'w', opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, STATE_FILE)
+    directory = os.open(DAEMON_DIR, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def redirect_state():
+    """Make the daemon write its state to memory; only pairing saves it.
+
+    While connected, the daemon rewrites its state every 2 s, for the traffic
+    counters, which would wear out an SD card. It loads the state from next to
+    its binary, but writes it to the path that the state itself has.
+    """
+    os.makedirs(os.path.dirname(LIVE_STATE_FILE), mode=0o700, exist_ok=True)
+    state = read_state(STATE_FILE)
+    if state.get('savePath') != LIVE_STATE_FILE:
+        write_state({**state, 'savePath': LIVE_STATE_FILE})
+
+
+def save_state():
+    state = read_state(LIVE_STATE_FILE)
+    if not state:
+        raise Error("the daemon's state is missing, so the pairing will be lost on restart")
+    write_state(state)
+
+
 def write_lan_routes():
     routes = []
     for item in os.environ.get('LAN_ROUTES', '').replace(',', ' ').split():
@@ -401,6 +447,7 @@ def cmd_run(args):
     install_package(os.environ['WIFIMAN_VERSION'])
     prepare_daemon_dir()
     ensure_machine_id()
+    redirect_state()
     routes = write_lan_routes()
     remove_stale_interfaces()
     setup_firewall(routes)
@@ -491,9 +538,12 @@ async def pair(secret):
             if str(e) in ('TELEPORT_INVALID_LINK', 'TELEPORT_INVALID_SECRET'):
                 raise Error(f'{e}: invite links work only once, and expire; create a new one in UniFi') from e
             raise
+        # Right away, since the invite link can't be used again.
+        save_state()
         print(f'Paired with {describe_console(console)}')
         if old:
             await daemon.remove(old)
+            save_state()
             print('Removed the previous pairing')
         # `teleport run` connects: when both ask the daemon to connect at once,
         # it cancels both.
